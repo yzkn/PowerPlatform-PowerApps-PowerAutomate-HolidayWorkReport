@@ -1,0 +1,12 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<EntityRelationships xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <EntityRelationship Name="business_unit_ya_holidayworkreport" />
+  <EntityRelationship Name="lk_ya_holidayworkreport_createdby" />
+  <EntityRelationship Name="lk_ya_holidayworkreport_modifiedby" />
+  <EntityRelationship Name="owner_ya_holidayworkreport" />
+  <EntityRelationship Name="team_ya_holidayworkreport" />
+  <EntityRelationship Name="user_ya_holidayworkreport" />
+  <EntityRelationship Name="ya_HolidayWorkReport_Approver1_SystemUser" />
+  <EntityRelationship Name="ya_HolidayWorkReport_Approver2_SystemUser" />
+  <EntityRelationship Name="ya_HolidayWorkReport_Approver3_SystemUser" />
+</EntityRelationships>

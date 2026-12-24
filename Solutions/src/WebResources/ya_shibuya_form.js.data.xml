@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{b448b101-6ce2-5940-8052-ee78447d9c8d}</WebResourceId>
+  <Name>ya_shibuya_form.js</Name>
+  <DisplayName>休日出勤届のフォーム</DisplayName>
+  <WebResourceType>3</WebResourceType>
+  <IntroducedVersion>1.1.0.0</IntroducedVersion>
+  <IsEnabledForMobileClient>0</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/ya_shibuya_formjsB448B101-6CE2-5940-8052-EE78447D9C8D</FileName>
+</WebResource>
