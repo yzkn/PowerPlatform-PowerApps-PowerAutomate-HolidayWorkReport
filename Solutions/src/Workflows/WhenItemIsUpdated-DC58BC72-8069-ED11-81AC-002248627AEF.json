@@ -1,0 +1,1447 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedcommondataserviceforapps_2f56e"
+        },
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_teams": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedteams_8bab1"
+        },
+        "api": {
+          "name": "shared_teams"
+        }
+      },
+      "shared_approvals": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_shibuya_approvals"
+        },
+        "api": {
+          "name": "shared_approvals"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "Shibuya 管理者のメール (ya_shibuya_adminmail)": {
+          "defaultValue": "なし",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_shibuya_adminmail",
+            "description": "フローが失敗したときに Teams で知らせる相手のメール アドレス。「なし」にすると知らせない"
+          }
+        }
+      },
+      "triggers": {
+        "申請中になったとき": {
+          "type": "OpenApiConnectionWebhook",
+          "inputs": {
+            "host": {
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "SubscribeWebhookTrigger",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+            },
+            "parameters": {
+              "subscriptionRequest/message": 4,
+              "subscriptionRequest/entityname": "ya_holidayworkreport",
+              "subscriptionRequest/scope": 4,
+              "subscriptionRequest/filteringattributes": "ya_progress",
+              "subscriptionRequest/filterexpression": "ya_progress eq 100000001"
+            },
+            "authentication": "@parameters('$authentication')"
+          }
+        }
+      },
+      "actions": {
+        "休日出勤届の承認の処理": {
+          "runAfter": {},
+          "type": "Scope",
+          "actions": {
+            "届": {
+              "runAfter": {},
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "ya_holidayworkreports",
+                  "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                  "$expand": "createdby($select=fullname,internalemailaddress),ya_Approver1($select=fullname,internalemailaddress),ya_Approver2($select=fullname,internalemailaddress),ya_Approver3($select=fullname,internalemailaddress)"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "届の URL": {
+              "runAfter": {
+                "届": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": "@concat(first(split(outputs('届')?['body']?['@odata.id'], '/api/')), '/main.aspx?appname=ya_5e3bb8679f720bcd&pagetype=entityrecord&etn=ya_holidayworkreport&id=', triggerOutputs()?['body/ya_holidayworkreportid'])"
+            },
+            "申請した日時を記録する": {
+              "runAfter": {
+                "届の URL": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "UpdateOnlyRecord",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "ya_holidayworkreports",
+                  "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                  "item/ya_approvalrun": "@workflow()?['run']?['name']",
+                  "item/ya_submittedon": "@utcNow()",
+                  "item/ya_decidedon": "@null",
+                  "item/ya_decisioncomment": "",
+                  "item/ya_comment1": "",
+                  "item/ya_comment2": "",
+                  "item/ya_comment3": "",
+                  "item/ya_approvedon1": "@null",
+                  "item/ya_approvedon2": "@null",
+                  "item/ya_approvedon3": "@null"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "入力の不備": {
+              "runAfter": {
+                "申請した日時を記録する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": "@if(empty(coalesce(outputs('届')?['body/_ya_approver1_value'], outputs('届')?['body/_ya_approver2_value'], outputs('届')?['body/_ya_approver3_value'], '')), '承認者を 1 人以上入力してください。', if(lessOrEquals(ticks(outputs('届')?['body/ya_compensatoryleave']), ticks(outputs('届')?['body/ya_targetdate'])), '代休には、休日出勤日より後の日付を入力してください。', ''))"
+            },
+            "入力の不備があるとき": {
+              "runAfter": {
+                "入力の不備": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "not": {
+                  "equals": [
+                    "@outputs('入力の不備')",
+                    ""
+                  ]
+                }
+              },
+              "actions": {
+                "入力の不備による差し戻しを記録する": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "UpdateOnlyRecord",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ya_holidayworkreports",
+                      "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                      "item/ya_progress": 100000004,
+                      "item/ya_decisioncomment": "@{outputs('入力の不備')}",
+                      "item/ya_decidedon": "@utcNow()",
+                      "item/ya_approvedon1": "@null",
+                      "item/ya_approvedon2": "@null",
+                      "item/ya_approvedon3": "@null"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "入力の不備による差し戻しを申請者に知らせる": {
+                  "runAfter": {
+                    "入力の不備による差し戻しを記録する": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_teams",
+                      "operationId": "PostMessageToConversation",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                    },
+                    "parameters": {
+                      "poster": "Flow bot",
+                      "location": "Chat with Flow bot",
+                      "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                      "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が差し戻されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce(outputs('入力の不備'), ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "入力の不備による差し戻しで終わる": {
+                  "runAfter": {
+                    "入力の不備による差し戻しを申請者に知らせる": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Succeeded"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "承認者1がいるとき": {
+              "runAfter": {
+                "入力の不備があるとき": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "not": {
+                  "equals": [
+                    "@outputs('届')?['body/_ya_approver1_value']",
+                    "@null"
+                  ]
+                }
+              },
+              "actions": {
+                "承認者1に承認を求めて待つ": {
+                  "runAfter": {},
+                  "type": "OpenApiConnectionWebhook",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_approvals",
+                      "operationId": "StartAndWaitForAnApproval",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_approvals"
+                    },
+                    "parameters": {
+                      "approvalType": "Basic",
+                      "WebhookApprovalCreationInput/title": "休日出勤届の承認 (@{outputs('届')?['body/ya_id']})",
+                      "WebhookApprovalCreationInput/assignedTo": "@{outputs('届')?['body/ya_Approver1/internalemailaddress']};",
+                      "WebhookApprovalCreationInput/details": "申請者: @{outputs('届')?['body/createdby/fullname']}\n\n休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})\n\n申請理由: @{outputs('届')?['body/ya_reason']}\n\n勤務場所: @{outputs('届')?['body/ya_place']}\n\n代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})",
+                      "WebhookApprovalCreationInput/itemLink": "@outputs('届の URL')",
+                      "WebhookApprovalCreationInput/itemLinkDescription": "休日出勤届を開く",
+                      "WebhookApprovalCreationInput/requestor": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                      "WebhookApprovalCreationInput/enableNotifications": true,
+                      "WebhookApprovalCreationInput/enableReassignment": true
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  },
+                  "limit": {
+                    "timeout": "P7D"
+                  }
+                },
+                "回答の後の届1": {
+                  "runAfter": {
+                    "承認者1に承認を求めて待つ": [
+                      "Succeeded",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "GetItem",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ya_holidayworkreports",
+                      "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "承認を待っていないとき1": {
+                  "runAfter": {
+                    "回答の後の届1": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "and": [
+                        {
+                          "equals": [
+                            "@outputs('回答の後の届1')?['body/ya_progress']",
+                            100000001
+                          ]
+                        },
+                        {
+                          "equals": [
+                            "@outputs('回答の後の届1')?['body/ya_approvalrun']",
+                            "@workflow()?['run']?['name']"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "取り消された申請なので終わる1": {
+                      "runAfter": {},
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "回答がなかったとき1": {
+                  "runAfter": {
+                    "承認を待っていないとき1": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "equals": [
+                      "@empty(outputs('承認者1に承認を求めて待つ')?['body/outcome'])",
+                      true
+                    ]
+                  },
+                  "actions": {
+                    "承認者1の時間切れを記録する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000004,
+                          "item/ya_decisioncomment": "@{concat('7 日の間に承認者の回答がありませんでした: ', outputs('届')?['body/ya_Approver1/fullname'])}",
+                          "item/ya_decidedon": "@utcNow()",
+                          "item/ya_approvedon1": "@null",
+                          "item/ya_approvedon2": "@null",
+                          "item/ya_approvedon3": "@null"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者1の時間切れを申請者に知らせる": {
+                      "runAfter": {
+                        "承認者1の時間切れを記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が差し戻されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce(concat('7 日の間に承認者の回答がありませんでした: ', outputs('届')?['body/ya_Approver1/fullname']), ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者1の時間切れで終わる": {
+                      "runAfter": {
+                        "承認者1の時間切れを申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "内容が変わったとき1": {
+                  "runAfter": {
+                    "回答がなかったとき1": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@concat(outputs('届')?['body/ya_targetdate'], '|', outputs('届')?['body/ya_targetdatetype'], '|', outputs('届')?['body/ya_compensatoryleave'], '|', outputs('届')?['body/ya_compensatoryleavetype'], '|', outputs('届')?['body/_ya_approver1_value'], '|', outputs('届')?['body/_ya_approver2_value'], '|', outputs('届')?['body/_ya_approver3_value'])",
+                        "@concat(outputs('回答の後の届1')?['body/ya_targetdate'], '|', outputs('回答の後の届1')?['body/ya_targetdatetype'], '|', outputs('回答の後の届1')?['body/ya_compensatoryleave'], '|', outputs('回答の後の届1')?['body/ya_compensatoryleavetype'], '|', outputs('回答の後の届1')?['body/_ya_approver1_value'], '|', outputs('回答の後の届1')?['body/_ya_approver2_value'], '|', outputs('回答の後の届1')?['body/_ya_approver3_value'])"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "承認者1の間の変更による差し戻しを記録する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000004,
+                          "item/ya_decisioncomment": "@{'承認を待っている間に、日付、区分、承認者のいずれかが変更されました。内容を確認して、もう一度申請してください。'}",
+                          "item/ya_decidedon": "@utcNow()",
+                          "item/ya_approvedon1": "@null",
+                          "item/ya_approvedon2": "@null",
+                          "item/ya_approvedon3": "@null"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者1の間の変更による差し戻しを申請者に知らせる": {
+                      "runAfter": {
+                        "承認者1の間の変更による差し戻しを記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が差し戻されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce('承認を待っている間に、日付、区分、承認者のいずれかが変更されました。内容を確認して、もう一度申請してください。', ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者1の間の変更による差し戻しで終わる": {
+                      "runAfter": {
+                        "承認者1の間の変更による差し戻しを申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "承認されなかったとき1": {
+                  "runAfter": {
+                    "内容が変わったとき1": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@outputs('承認者1に承認を求めて待つ')?['body/outcome']",
+                        "Approve"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "却下のコメントを記録する1": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_comment1": "@{first(outputs('承認者1に承認を求めて待つ')?['body/responses'])?['comments']}"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者1の却下を記録する": {
+                      "runAfter": {
+                        "却下のコメントを記録する1": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000003,
+                          "item/ya_decisioncomment": "@{concat(outputs('届')?['body/ya_Approver1/fullname'], ': ', if(empty(first(outputs('承認者1に承認を求めて待つ')?['body/responses'])?['comments']), 'コメントなし', first(outputs('承認者1に承認を求めて待つ')?['body/responses'])?['comments']))}",
+                          "item/ya_decidedon": "@utcNow()"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者1の却下を申請者に知らせる": {
+                      "runAfter": {
+                        "承認者1の却下を記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が却下されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce(concat(outputs('届')?['body/ya_Approver1/fullname'], ': ', if(empty(first(outputs('承認者1に承認を求めて待つ')?['body/responses'])?['comments']), 'コメントなし', first(outputs('承認者1に承認を求めて待つ')?['body/responses'])?['comments'])), ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者1の却下で終わる": {
+                      "runAfter": {
+                        "承認者1の却下を申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "承認者1の承認を記録する": {
+                  "runAfter": {
+                    "承認されなかったとき1": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "UpdateOnlyRecord",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ya_holidayworkreports",
+                      "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                      "item/ya_approvedon1": "@utcNow()",
+                      "item/ya_comment1": "@{first(outputs('承認者1に承認を求めて待つ')?['body/responses'])?['comments']}"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "承認者2がいるとき": {
+              "runAfter": {
+                "承認者1がいるとき": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "not": {
+                  "equals": [
+                    "@outputs('届')?['body/_ya_approver2_value']",
+                    "@null"
+                  ]
+                }
+              },
+              "actions": {
+                "承認者2に承認を求めて待つ": {
+                  "runAfter": {},
+                  "type": "OpenApiConnectionWebhook",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_approvals",
+                      "operationId": "StartAndWaitForAnApproval",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_approvals"
+                    },
+                    "parameters": {
+                      "approvalType": "Basic",
+                      "WebhookApprovalCreationInput/title": "休日出勤届の承認 (@{outputs('届')?['body/ya_id']})",
+                      "WebhookApprovalCreationInput/assignedTo": "@{outputs('届')?['body/ya_Approver2/internalemailaddress']};",
+                      "WebhookApprovalCreationInput/details": "申請者: @{outputs('届')?['body/createdby/fullname']}\n\n休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})\n\n申請理由: @{outputs('届')?['body/ya_reason']}\n\n勤務場所: @{outputs('届')?['body/ya_place']}\n\n代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})",
+                      "WebhookApprovalCreationInput/itemLink": "@outputs('届の URL')",
+                      "WebhookApprovalCreationInput/itemLinkDescription": "休日出勤届を開く",
+                      "WebhookApprovalCreationInput/requestor": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                      "WebhookApprovalCreationInput/enableNotifications": true,
+                      "WebhookApprovalCreationInput/enableReassignment": true
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  },
+                  "limit": {
+                    "timeout": "P7D"
+                  }
+                },
+                "回答の後の届2": {
+                  "runAfter": {
+                    "承認者2に承認を求めて待つ": [
+                      "Succeeded",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "GetItem",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ya_holidayworkreports",
+                      "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "承認を待っていないとき2": {
+                  "runAfter": {
+                    "回答の後の届2": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "and": [
+                        {
+                          "equals": [
+                            "@outputs('回答の後の届2')?['body/ya_progress']",
+                            100000001
+                          ]
+                        },
+                        {
+                          "equals": [
+                            "@outputs('回答の後の届2')?['body/ya_approvalrun']",
+                            "@workflow()?['run']?['name']"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "取り消された申請なので終わる2": {
+                      "runAfter": {},
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "回答がなかったとき2": {
+                  "runAfter": {
+                    "承認を待っていないとき2": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "equals": [
+                      "@empty(outputs('承認者2に承認を求めて待つ')?['body/outcome'])",
+                      true
+                    ]
+                  },
+                  "actions": {
+                    "承認者2の時間切れを記録する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000004,
+                          "item/ya_decisioncomment": "@{concat('7 日の間に承認者の回答がありませんでした: ', outputs('届')?['body/ya_Approver2/fullname'])}",
+                          "item/ya_decidedon": "@utcNow()",
+                          "item/ya_approvedon1": "@null",
+                          "item/ya_approvedon2": "@null",
+                          "item/ya_approvedon3": "@null"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者2の時間切れを申請者に知らせる": {
+                      "runAfter": {
+                        "承認者2の時間切れを記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が差し戻されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce(concat('7 日の間に承認者の回答がありませんでした: ', outputs('届')?['body/ya_Approver2/fullname']), ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者2の時間切れで終わる": {
+                      "runAfter": {
+                        "承認者2の時間切れを申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "内容が変わったとき2": {
+                  "runAfter": {
+                    "回答がなかったとき2": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@concat(outputs('届')?['body/ya_targetdate'], '|', outputs('届')?['body/ya_targetdatetype'], '|', outputs('届')?['body/ya_compensatoryleave'], '|', outputs('届')?['body/ya_compensatoryleavetype'], '|', outputs('届')?['body/_ya_approver1_value'], '|', outputs('届')?['body/_ya_approver2_value'], '|', outputs('届')?['body/_ya_approver3_value'])",
+                        "@concat(outputs('回答の後の届2')?['body/ya_targetdate'], '|', outputs('回答の後の届2')?['body/ya_targetdatetype'], '|', outputs('回答の後の届2')?['body/ya_compensatoryleave'], '|', outputs('回答の後の届2')?['body/ya_compensatoryleavetype'], '|', outputs('回答の後の届2')?['body/_ya_approver1_value'], '|', outputs('回答の後の届2')?['body/_ya_approver2_value'], '|', outputs('回答の後の届2')?['body/_ya_approver3_value'])"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "承認者2の間の変更による差し戻しを記録する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000004,
+                          "item/ya_decisioncomment": "@{'承認を待っている間に、日付、区分、承認者のいずれかが変更されました。内容を確認して、もう一度申請してください。'}",
+                          "item/ya_decidedon": "@utcNow()",
+                          "item/ya_approvedon1": "@null",
+                          "item/ya_approvedon2": "@null",
+                          "item/ya_approvedon3": "@null"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者2の間の変更による差し戻しを申請者に知らせる": {
+                      "runAfter": {
+                        "承認者2の間の変更による差し戻しを記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が差し戻されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce('承認を待っている間に、日付、区分、承認者のいずれかが変更されました。内容を確認して、もう一度申請してください。', ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者2の間の変更による差し戻しで終わる": {
+                      "runAfter": {
+                        "承認者2の間の変更による差し戻しを申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "承認されなかったとき2": {
+                  "runAfter": {
+                    "内容が変わったとき2": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@outputs('承認者2に承認を求めて待つ')?['body/outcome']",
+                        "Approve"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "却下のコメントを記録する2": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_comment2": "@{first(outputs('承認者2に承認を求めて待つ')?['body/responses'])?['comments']}"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者2の却下を記録する": {
+                      "runAfter": {
+                        "却下のコメントを記録する2": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000003,
+                          "item/ya_decisioncomment": "@{concat(outputs('届')?['body/ya_Approver2/fullname'], ': ', if(empty(first(outputs('承認者2に承認を求めて待つ')?['body/responses'])?['comments']), 'コメントなし', first(outputs('承認者2に承認を求めて待つ')?['body/responses'])?['comments']))}",
+                          "item/ya_decidedon": "@utcNow()"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者2の却下を申請者に知らせる": {
+                      "runAfter": {
+                        "承認者2の却下を記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が却下されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce(concat(outputs('届')?['body/ya_Approver2/fullname'], ': ', if(empty(first(outputs('承認者2に承認を求めて待つ')?['body/responses'])?['comments']), 'コメントなし', first(outputs('承認者2に承認を求めて待つ')?['body/responses'])?['comments'])), ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者2の却下で終わる": {
+                      "runAfter": {
+                        "承認者2の却下を申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "承認者2の承認を記録する": {
+                  "runAfter": {
+                    "承認されなかったとき2": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "UpdateOnlyRecord",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ya_holidayworkreports",
+                      "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                      "item/ya_approvedon2": "@utcNow()",
+                      "item/ya_comment2": "@{first(outputs('承認者2に承認を求めて待つ')?['body/responses'])?['comments']}"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "承認者3がいるとき": {
+              "runAfter": {
+                "承認者2がいるとき": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "not": {
+                  "equals": [
+                    "@outputs('届')?['body/_ya_approver3_value']",
+                    "@null"
+                  ]
+                }
+              },
+              "actions": {
+                "承認者3に承認を求めて待つ": {
+                  "runAfter": {},
+                  "type": "OpenApiConnectionWebhook",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_approvals",
+                      "operationId": "StartAndWaitForAnApproval",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_approvals"
+                    },
+                    "parameters": {
+                      "approvalType": "Basic",
+                      "WebhookApprovalCreationInput/title": "休日出勤届の承認 (@{outputs('届')?['body/ya_id']})",
+                      "WebhookApprovalCreationInput/assignedTo": "@{outputs('届')?['body/ya_Approver3/internalemailaddress']};",
+                      "WebhookApprovalCreationInput/details": "申請者: @{outputs('届')?['body/createdby/fullname']}\n\n休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})\n\n申請理由: @{outputs('届')?['body/ya_reason']}\n\n勤務場所: @{outputs('届')?['body/ya_place']}\n\n代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})",
+                      "WebhookApprovalCreationInput/itemLink": "@outputs('届の URL')",
+                      "WebhookApprovalCreationInput/itemLinkDescription": "休日出勤届を開く",
+                      "WebhookApprovalCreationInput/requestor": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                      "WebhookApprovalCreationInput/enableNotifications": true,
+                      "WebhookApprovalCreationInput/enableReassignment": true
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  },
+                  "limit": {
+                    "timeout": "P7D"
+                  }
+                },
+                "回答の後の届3": {
+                  "runAfter": {
+                    "承認者3に承認を求めて待つ": [
+                      "Succeeded",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "GetItem",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ya_holidayworkreports",
+                      "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                },
+                "承認を待っていないとき3": {
+                  "runAfter": {
+                    "回答の後の届3": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "and": [
+                        {
+                          "equals": [
+                            "@outputs('回答の後の届3')?['body/ya_progress']",
+                            100000001
+                          ]
+                        },
+                        {
+                          "equals": [
+                            "@outputs('回答の後の届3')?['body/ya_approvalrun']",
+                            "@workflow()?['run']?['name']"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "取り消された申請なので終わる3": {
+                      "runAfter": {},
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "回答がなかったとき3": {
+                  "runAfter": {
+                    "承認を待っていないとき3": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "equals": [
+                      "@empty(outputs('承認者3に承認を求めて待つ')?['body/outcome'])",
+                      true
+                    ]
+                  },
+                  "actions": {
+                    "承認者3の時間切れを記録する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000004,
+                          "item/ya_decisioncomment": "@{concat('7 日の間に承認者の回答がありませんでした: ', outputs('届')?['body/ya_Approver3/fullname'])}",
+                          "item/ya_decidedon": "@utcNow()",
+                          "item/ya_approvedon1": "@null",
+                          "item/ya_approvedon2": "@null",
+                          "item/ya_approvedon3": "@null"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者3の時間切れを申請者に知らせる": {
+                      "runAfter": {
+                        "承認者3の時間切れを記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が差し戻されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce(concat('7 日の間に承認者の回答がありませんでした: ', outputs('届')?['body/ya_Approver3/fullname']), ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者3の時間切れで終わる": {
+                      "runAfter": {
+                        "承認者3の時間切れを申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "内容が変わったとき3": {
+                  "runAfter": {
+                    "回答がなかったとき3": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@concat(outputs('届')?['body/ya_targetdate'], '|', outputs('届')?['body/ya_targetdatetype'], '|', outputs('届')?['body/ya_compensatoryleave'], '|', outputs('届')?['body/ya_compensatoryleavetype'], '|', outputs('届')?['body/_ya_approver1_value'], '|', outputs('届')?['body/_ya_approver2_value'], '|', outputs('届')?['body/_ya_approver3_value'])",
+                        "@concat(outputs('回答の後の届3')?['body/ya_targetdate'], '|', outputs('回答の後の届3')?['body/ya_targetdatetype'], '|', outputs('回答の後の届3')?['body/ya_compensatoryleave'], '|', outputs('回答の後の届3')?['body/ya_compensatoryleavetype'], '|', outputs('回答の後の届3')?['body/_ya_approver1_value'], '|', outputs('回答の後の届3')?['body/_ya_approver2_value'], '|', outputs('回答の後の届3')?['body/_ya_approver3_value'])"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "承認者3の間の変更による差し戻しを記録する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000004,
+                          "item/ya_decisioncomment": "@{'承認を待っている間に、日付、区分、承認者のいずれかが変更されました。内容を確認して、もう一度申請してください。'}",
+                          "item/ya_decidedon": "@utcNow()",
+                          "item/ya_approvedon1": "@null",
+                          "item/ya_approvedon2": "@null",
+                          "item/ya_approvedon3": "@null"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者3の間の変更による差し戻しを申請者に知らせる": {
+                      "runAfter": {
+                        "承認者3の間の変更による差し戻しを記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が差し戻されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce('承認を待っている間に、日付、区分、承認者のいずれかが変更されました。内容を確認して、もう一度申請してください。', ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者3の間の変更による差し戻しで終わる": {
+                      "runAfter": {
+                        "承認者3の間の変更による差し戻しを申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "承認されなかったとき3": {
+                  "runAfter": {
+                    "内容が変わったとき3": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "not": {
+                      "equals": [
+                        "@outputs('承認者3に承認を求めて待つ')?['body/outcome']",
+                        "Approve"
+                      ]
+                    }
+                  },
+                  "actions": {
+                    "却下のコメントを記録する3": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_comment3": "@{first(outputs('承認者3に承認を求めて待つ')?['body/responses'])?['comments']}"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者3の却下を記録する": {
+                      "runAfter": {
+                        "却下のコメントを記録する3": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_commondataserviceforapps",
+                          "operationId": "UpdateOnlyRecord",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                        },
+                        "parameters": {
+                          "entityName": "ya_holidayworkreports",
+                          "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                          "item/ya_progress": 100000003,
+                          "item/ya_decisioncomment": "@{concat(outputs('届')?['body/ya_Approver3/fullname'], ': ', if(empty(first(outputs('承認者3に承認を求めて待つ')?['body/responses'])?['comments']), 'コメントなし', first(outputs('承認者3に承認を求めて待つ')?['body/responses'])?['comments']))}",
+                          "item/ya_decidedon": "@utcNow()"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者3の却下を申請者に知らせる": {
+                      "runAfter": {
+                        "承認者3の却下を記録する": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_teams",
+                          "operationId": "PostMessageToConversation",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                        },
+                        "parameters": {
+                          "poster": "Flow bot",
+                          "location": "Chat with Flow bot",
+                          "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                          "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が却下されました。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p><p>コメント: @{replace(replace(coalesce(concat(outputs('届')?['body/ya_Approver3/fullname'], ': ', if(empty(first(outputs('承認者3に承認を求めて待つ')?['body/responses'])?['comments']), 'コメントなし', first(outputs('承認者3に承認を求めて待つ')?['body/responses'])?['comments'])), ''), '&', '&amp;'), '<', '&lt;')}</p>"
+                        },
+                        "authentication": "@parameters('$authentication')"
+                      }
+                    },
+                    "承認者3の却下で終わる": {
+                      "runAfter": {
+                        "承認者3の却下を申請者に知らせる": [
+                          "Succeeded"
+                        ]
+                      },
+                      "type": "Terminate",
+                      "inputs": {
+                        "runStatus": "Succeeded"
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "承認者3の承認を記録する": {
+                  "runAfter": {
+                    "承認されなかったとき3": [
+                      "Succeeded"
+                    ]
+                  },
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_commondataserviceforapps",
+                      "operationId": "UpdateOnlyRecord",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                    },
+                    "parameters": {
+                      "entityName": "ya_holidayworkreports",
+                      "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                      "item/ya_approvedon3": "@utcNow()",
+                      "item/ya_comment3": "@{first(outputs('承認者3に承認を求めて待つ')?['body/responses'])?['comments']}"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "承認を記録する": {
+              "runAfter": {
+                "承認者3がいるとき": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "UpdateOnlyRecord",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "ya_holidayworkreports",
+                  "recordId": "@triggerOutputs()?['body/ya_holidayworkreportid']",
+                  "item/ya_progress": 100000002,
+                  "item/ya_decidedon": "@utcNow()"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            },
+            "承認を申請者に知らせる": {
+              "runAfter": {
+                "承認を記録する": [
+                  "Succeeded"
+                ]
+              },
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_teams",
+                  "operationId": "PostMessageToConversation",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                },
+                "parameters": {
+                  "poster": "Flow bot",
+                  "location": "Chat with Flow bot",
+                  "body/recipient": "@{outputs('届')?['body/createdby/internalemailaddress']};",
+                  "body/messageBody": "<p><a href=\"@{outputs('届の URL')}\">休日出勤届 @{outputs('届')?['body/ya_id']}</a> が承認されました。代休を取得したら、[代休を取得した] を [はい] に変更してください。</p><p>休日出勤日: @{formatDateTime(outputs('届')?['body/ya_targetdate'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_targetdatetype@OData.Community.Display.V1.FormattedValue']})<br>代休: @{formatDateTime(outputs('届')?['body/ya_compensatoryleave'], 'yyyy/MM/dd')} (@{outputs('届')?['body']?['ya_compensatoryleavetype@OData.Community.Display.V1.FormattedValue']})</p>"
+                },
+                "authentication": "@parameters('$authentication')"
+              }
+            }
+          }
+        },
+        "失敗したときの処理": {
+          "runAfter": {
+            "休日出勤届の承認の処理": [
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "管理者のメールがあるとき": {
+              "runAfter": {},
+              "type": "If",
+              "expression": {
+                "contains": [
+                  "@parameters('Shibuya 管理者のメール (ya_shibuya_adminmail)')",
+                  "@@"
+                ]
+              },
+              "actions": {
+                "管理者に通知する": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_teams",
+                      "operationId": "PostMessageToConversation",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                    },
+                    "parameters": {
+                      "poster": "Flow bot",
+                      "location": "Chat with Flow bot",
+                      "body/recipient": "@{parameters('Shibuya 管理者のメール (ya_shibuya_adminmail)')};",
+                      "body/messageBody": "<p>[Shibuya] 承認の処理に失敗しました</p><p>フロー「休日出勤届の承認」の実行に失敗しました。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                    },
+                    "authentication": "@parameters('$authentication')"
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "失敗で終了する": {
+              "runAfter": {
+                "管理者のメールがあるとき": [
+                  "Succeeded",
+                  "Failed",
+                  "TimedOut",
+                  "Skipped"
+                ]
+              },
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "承認の処理に失敗しました"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "templateName": null
+  },
+  "schemaVersion": "1.0.0.0"
+}
